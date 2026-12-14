@@ -16,15 +16,16 @@ jobs:
 
       - name: Build (unsigned)
         run: |
+          set -o pipefail
+          xcodebuild -list -project BooheeScale.xcodeproj || true
           xcodebuild -project BooheeScale.xcodeproj \
-            -target BooheeScale \
+            -scheme BooheeScale \
             -configuration Release \
-            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee build.log || { grep -E "error:|BUILD FAILED|The following build commands failed" build.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done; exit 1; }
 
       - name: Package IPA
         run: |
