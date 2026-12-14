@@ -118,7 +118,8 @@ enum ScaleParser {
                 isLocked: (weightFlags >> 31) & 1 == 1,
                 source: "AF45记录帧",
                 recordTimestamp: timestamp,
-                isStoredRecord: true
+                isStoredRecord: true,
+                recordSequence: Int(raw[2] >> 2) & 0x3F
             )
         }
 
@@ -143,5 +144,95 @@ enum ScaleParser {
 
     static func hexString(_ data: Data) -> String {
         data.map { String(format: "%02X", $0) }.joined(separator: " ")
+    }
+}
+
+/// Builds phone -> scale AF45 command frames for the AFU-BH-TZ-B1.
+///
+/// Frame layout (20 bytes):
+/// `[0xAF][0x45][cmd][body 15 bytes][wire type][crc]`,
+/// where `crc = sum(raw[2...18]) & 0x1F`.
+///
+/// Implemented from the documented protocol behaviour of this scale:
+/// a time-sync plus two sync-requests after connecting, a user-profile
+/// frame once live weighing starts (this is what makes the scale run the
+/// impedance measurement), and an ACK for each stored record.
+enum ScaleCommand {
+
+    static let serviceUUIDString = "AF000000-9F2D-4C8A-8D6F-6A7B45F90000"
+    static let writeCharacteristicUUIDString = "AF000002-9F2D-4C8A-8D6F-6A7B45F90000"
+
+    private static func frame(cmd: UInt8, wireType: UInt8, body: [UInt8]) -> Data {
+        precondition(body.count == 15, "AF45 body must be 15 bytes")
+        var raw: [UInt8] = [0xAF, 0x45, cmd] + body + [wireType, 0]
+        var sum = 0
+        for index in 2...18 {
+            sum += Int(raw[index])
+        }
+        raw[19] = UInt8(sum & 0x1F)
+        return Data(raw)
+    }
+
+    /// Epoch seconds as 4 big-endian bytes.
+    private static func timeBytes(_ date: Date) -> [UInt8] {
+        let seconds = UInt32(max(date.timeIntervalSince1970, 0))
+        return [
+            UInt8((seconds >> 24) & 0xFF),
+            UInt8((seconds >> 16) & 0xFF),
+            UInt8((seconds >> 8) & 0xFF),
+            UInt8(seconds & 0xFF)
+        ]
+    }
+
+    /// cmd 0x16, wire type 0x5F: sync the scale clock.
+    static func timeSync(now: Date = Date()) -> Data {
+        let body = timeBytes(now) + [0x20] + [UInt8](repeating: 0, count: 10)
+        return frame(cmd: 0x16, wireType: 0x5F, body: body)
+    }
+
+    /// cmd 0x04, wire type 0x62: the two handshake sync-requests, in order.
+    static func syncRequests() -> [Data] {
+        let firstBody: [UInt8] = [
+            0x00, 0x01, 0xAF, 0xB6, 0x17, 0x1D, 0x01,
+            0x00, 0x02, 0xB4, 0xC6, 0x1B, 0x56, 0x01, 0x00
+        ]
+        let secondBody: [UInt8] = [
+            0x01, 0x03, 0xA5, 0xF8, 0x11, 0x1D, 0x02,
+            0x00, 0x04, 0xB4, 0xC6, 0x1B, 0x1D, 0x01, 0x00
+        ]
+        return [
+            frame(cmd: 0x04, wireType: 0x62, body: firstBody),
+            frame(cmd: 0x04, wireType: 0x62, body: secondBody)
+        ]
+    }
+
+    /// cmd 0x3F, wire type 0x61: user profile. Sent once live weighing has
+    /// started; this arms the impedance measurement for this weigh-in.
+    /// Sex code: 1 = male, 0 = female. Target weight is kg * 100, LE16.
+    static func userProfile(
+        profile: UserProfile,
+        targetKilograms: Double,
+        now: Date = Date()
+    ) -> Data {
+        let targetX100 = UInt16(clamping: Int((targetKilograms * 100).rounded()))
+        let body = timeBytes(now) + [
+            0x00,
+            0x01, // user slot 1
+            0xAF, 0xB6, 0x17,
+            UInt8(clamping: profile.age),
+            UInt8(profile.sexCode),
+            UInt8(targetX100 & 0xFF),
+            UInt8((targetX100 >> 8) & 0xFF),
+            0x03, 0x00
+        ]
+        return frame(cmd: 0x3F, wireType: 0x61, body: body)
+    }
+
+    /// cmd 0x12, wire type 0x5F: acknowledge a stored record (0x54).
+    /// Sequence echoes the record's sequence number.
+    static func ackStoredRecord(sequence: Int) -> Data {
+        let body: [UInt8] = [0x54, 0x00, UInt8(clamping: sequence)]
+            + [UInt8](repeating: 0, count: 12)
+        return frame(cmd: 0x12, wireType: 0x5F, body: body)
     }
 }

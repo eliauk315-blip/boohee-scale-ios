@@ -79,6 +79,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 00B000000000000000000017 /* Build configuration list for PBXNativeTarget "BooheeScale" */;
 			buildPhases = (
+				00B000000000000000000020 /* Generate App Icon */,
 				00B000000000000000000018 /* Sources */,
 				00B000000000000000000012 /* Frameworks */,
 				00B000000000000000000019 /* Resources */,
@@ -135,6 +136,30 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		00B000000000000000000020 /* Generate App Icon */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$SRCROOT/scripts/generate_icon.py",
+			);
+			name = "Generate App Icon";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$SRCROOT/BooheeScale/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "python3 \"$SRCROOT/scripts/generate_icon.py\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		00B000000000000000000018 /* Sources */ = {
