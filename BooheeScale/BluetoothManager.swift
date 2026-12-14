@@ -144,10 +144,27 @@ final class BluetoothManager: NSObject, ObservableObject {
 
         guard !sessionFinished else { return }
 
+        if reading.isStoredRecord {
+            // The scale repeats the last committed record forever. Only
+            // write a record whose scale timestamp is newer than the last
+            // one we wrote, so reconnecting does not duplicate old weighs.
+            let key = "afu.lastWrittenRecordTimestamp"
+            let lastWritten = UserDefaults.standard.object(forKey: key) as? Int64 ?? 0
+            if let timestamp = reading.recordTimestamp, timestamp > lastWritten {
+                UserDefaults.standard.set(timestamp, forKey: key)
+                finishSession(kilograms: reading.kilograms)
+            }
+            return
+        }
+
         if reading.isLocked {
             finishSession(kilograms: reading.kilograms)
             return
         }
+
+        // AF45 live frames are rough estimates; never lock on them. The
+        // committed 0x54 record that follows is authoritative.
+        if reading.source.hasPrefix("AF45") { return }
 
         // Stability fallback (AF45 frames carry no known lock flag):
         // at least 3 samples spanning ~1.5 s, all within 0.05 kg.

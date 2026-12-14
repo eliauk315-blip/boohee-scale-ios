@@ -81,68 +81,62 @@ enum ScaleParser {
         return nil
     }
 
-    // MARK: - AF 45 frame (heuristic)
+    // MARK: - AF 45 frame (AFU-BH-TZ-B1, calibrated 2026-12-14)
+    //
+    // Frame layout (20 bytes): [AF][45][sub-cmd][body 3...17][wire type @18][crc @19]
+    // - Wire type 0x54 = stored/committed record. Timestamp is LE32 at
+    //   bytes 3...6. Weight is the low 18 bits of the LE32 at bytes 7...10,
+    //   in grams; bit 31 of that word is the locked flag. Resistance is
+    //   LE16 at bytes 13...14. Verified against a real capture:
+    //   AF 45 00 3D D3 1F 6B 08 CF 08 80 ... 54 0E -> 53000 g.
+    // - Wire type 0x51 = live stream while standing on the scale. The low
+    //   18 bits of the LE32 at bytes 2...5 are a raw count (~4100 for a
+    //   ~53 kg user), not grams, so it is only shown as a rough live
+    //   estimate and never written to HealthKit. The committed 0x54
+    //   record that follows is the authoritative weight.
+
+    private static func le32(_ raw: [UInt8], at offset: Int) -> UInt32 {
+        UInt32(raw[offset])
+            | (UInt32(raw[offset + 1]) << 8)
+            | (UInt32(raw[offset + 2]) << 16)
+            | (UInt32(raw[offset + 3]) << 24)
+    }
 
     private static func parseAF45Frame(_ raw: [UInt8]) -> WeightReading? {
-        struct Candidate {
-            let offset: Int
-            let grams: Int
-            let byteCount: Int
+        guard raw.count == 20 else { return nil }
+        let wireType = raw[18]
+
+        if wireType == 0x54 {
+            let timestamp = Int64(le32(raw, at: 3))
+            let weightFlags = le32(raw, at: 7)
+            let grams = Int(weightFlags & 0x3FFFF)
+            guard plausibleGrams.contains(grams) else { return nil }
+            let resistance = Int(raw[13]) | (Int(raw[14]) << 8)
+            return WeightReading(
+                kilograms: Double(grams) / 1000.0,
+                impedanceOhms: resistance > 0 ? resistance : nil,
+                isLocked: (weightFlags >> 31) & 1 == 1,
+                source: "AF45记录帧",
+                recordTimestamp: timestamp,
+                isStoredRecord: true
+            )
         }
 
-        var candidates: [Candidate] = []
-
-        // 3-byte little-endian candidates. A real weight under 200 kg has a
-        // top byte of 0x00, 0x01 or 0x02, which is a strong signal.
-        if raw.count >= 5 {
-            for offset in 2...(raw.count - 3) {
-                let top = raw[offset + 2]
-                guard top <= 0x02 else { continue }
-                let grams = Int(raw[offset])
-                    + (Int(raw[offset + 1]) << 8)
-                    + (Int(top) << 16)
-                if plausibleGrams.contains(grams) {
-                    candidates.append(Candidate(offset: offset, grams: grams, byteCount: 3))
-                }
-            }
+        if wireType == 0x51 {
+            let counts = Int(le32(raw, at: 2) & 0x3FFFF)
+            guard counts > 0 else { return nil }
+            // Rough live estimate only, calibrated from one capture
+            // (4100 counts at ~53 kg). Never locked or written.
+            let estimateKg = Double(counts) * 53.0 / 4100.0
+            return WeightReading(
+                kilograms: estimateKg,
+                impedanceOhms: nil,
+                isLocked: false,
+                source: "AF45实时(估算)"
+            )
         }
 
-        // 2-byte little-endian candidates (covers up to 65.535 kg exactly,
-        // and is also how a 3-byte value with a zero top byte appears).
-        if raw.count >= 4 {
-            for offset in 2...(raw.count - 2) {
-                let grams = Int(raw[offset]) + (Int(raw[offset + 1]) << 8)
-                if plausibleGrams.contains(grams) {
-                    candidates.append(Candidate(offset: offset, grams: grams, byteCount: 2))
-                }
-            }
-        }
-
-        guard !candidates.isEmpty else { return nil }
-
-        // Prefer the value that appears most often in the frame (the same
-        // weight is often repeated or overlapped by the 2- and 3-byte scans),
-        // then the earliest offset. The caller's stability check across
-        // consecutive frames is the real guard against a wrong pick, and the
-        // raw hex log lets us pin down the true offset afterwards.
-        var counts: [Int: Int] = [:]
-        for candidate in candidates {
-            counts[candidate.grams, default: 0] += 1
-        }
-        let best = candidates.sorted { a, b in
-            let countA = counts[a.grams] ?? 0
-            let countB = counts[b.grams] ?? 0
-            if countA != countB { return countA > countB }
-            if a.byteCount != b.byteCount { return a.byteCount > b.byteCount }
-            return a.offset < b.offset
-        }.first!
-
-        return WeightReading(
-            kilograms: Double(best.grams) / 1000.0,
-            impedanceOhms: nil,
-            isLocked: false,
-            source: "AF45启发式@\(best.offset)(待校准)"
-        )
+        return nil
     }
 
     // MARK: - Formatting

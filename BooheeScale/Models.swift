@@ -10,6 +10,10 @@ struct WeightReading {
     let isLocked: Bool
     /// Human readable note about which frame layout produced this value.
     let source: String
+    /// Scale-side record timestamp (epoch seconds) for stored-record frames.
+    var recordTimestamp: Int64? = nil
+    /// True only for a committed stored record (AF45 wire type 0x54).
+    var isStoredRecord: Bool = false
 }
 
 /// A finished weighing session kept in the local history list.
