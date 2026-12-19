@@ -217,6 +217,10 @@ final class BluetoothManager: NSObject, ObservableObject {
         lockedKilograms = nil
         currentKilograms = nil
         recentReadings.removeAll()
+        // Manual reset means "weigh again": forget the last written record
+        // timestamp so the scale's repeated committed record can write again
+        // instead of being silently dropped as a duplicate.
+        UserDefaults.standard.removeObject(forKey: "afu.lastWrittenRecordTimestamp")
         statusMessage = "已重置，可以再次上秤称重"
         appendLog("— 手动重置本次称重 —")
     }
@@ -312,12 +316,19 @@ final class BluetoothManager: NSObject, ObservableObject {
     // MARK: - Reading handling
 
     private func handle(reading: WeightReading, rawHex: String) {
-        currentKilograms = reading.kilograms
-        currentSource = reading.source
         appendLog("\(rawHex)  →  \(String(format: "%.2f", reading.kilograms)) kg"
             + (reading.isLocked ? " [锁定]" : "")
             + (reading.impedanceOhms.map { " 阻抗\($0)Ω" } ?? "")
             + " (\(reading.source))")
+
+        // AF45 live estimates can decode to nonsense (e.g. 667 kg) for some
+        // sub-frames; never let those reach the UI or the profile trigger.
+        if reading.source.hasPrefix("AF45实时"),
+           !(25.0...200.0).contains(reading.kilograms) {
+            return
+        }
+        currentKilograms = reading.kilograms
+        currentSource = reading.source
 
         // Live weighing started: send the profile frame to arm impedance.
         if reading.source.hasPrefix("AF45实时") {
@@ -335,6 +346,12 @@ final class BluetoothManager: NSObject, ObservableObject {
             if let timestamp = reading.recordTimestamp, timestamp > lastWritten {
                 UserDefaults.standard.set(timestamp, forKey: key)
                 finishSession(kilograms: reading.kilograms, impedanceOhms: reading.impedanceOhms)
+            } else {
+                // Already-written record repeated by the scale: show it as
+                // recorded instead of leaving the UI stuck on "测量中".
+                lockedKilograms = reading.kilograms
+                statusMessage = "已记录 \(String(format: "%.2f", reading.kilograms)) kg（与上次相同，未重复写入）"
+                appendLog("↺ 重复记录帧，已写入过，跳过")
             }
             return
         }
