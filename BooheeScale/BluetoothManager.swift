@@ -344,8 +344,11 @@ final class BluetoothManager: NSObject, ObservableObject {
             let key = "afu.lastWrittenRecordTimestamp"
             let lastWritten = UserDefaults.standard.object(forKey: key) as? Int64 ?? 0
             if let timestamp = reading.recordTimestamp, timestamp > lastWritten {
-                UserDefaults.standard.set(timestamp, forKey: key)
-                finishSession(kilograms: reading.kilograms, impedanceOhms: reading.impedanceOhms)
+                // Only mark the record as written after HealthKit confirms
+                // success (in finishSession); marking it here meant a failed
+                // health write was never retried.
+                finishSession(kilograms: reading.kilograms, impedanceOhms: reading.impedanceOhms,
+                              recordTimestamp: timestamp)
             } else {
                 // Already-written record repeated by the scale: show it as
                 // recorded instead of leaving the UI stuck on "测量中".
@@ -387,7 +390,7 @@ final class BluetoothManager: NSObject, ObservableObject {
         }
     }
 
-    private func finishSession(kilograms: Double, impedanceOhms: Int?) {
+    private func finishSession(kilograms: Double, impedanceOhms: Int?, recordTimestamp: Int64? = nil) {
         sessionFinished = true
         profileSentThisWeighIn = false
         lockedKilograms = kilograms
@@ -422,10 +425,14 @@ final class BluetoothManager: NSObject, ObservableObject {
         health.saveWeight(kilograms: kilograms, date: record.date) { [weak self] errorText in
             guard let self = self else { return }
             if let errorText = errorText {
+                self.sessionFinished = false
                 self.updateRecord(id: record.id, healthStatus: "写入失败：\(errorText)")
                 self.statusMessage = "写入健康失败：\(errorText)"
                 self.appendLog("✗ HealthKit 写入失败：\(errorText)")
                 return
+            }
+            if let recordTimestamp = recordTimestamp {
+                UserDefaults.standard.set(recordTimestamp, forKey: "afu.lastWrittenRecordTimestamp")
             }
             self.appendLog("✓ 体重已写入 Apple 健康")
             guard let fatPercent = composition.bodyFatPercent else {
