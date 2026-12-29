@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showingProfile = false
     @State private var showingDevices = false
     @State private var showingLogs = false
+    @State private var showingAllHistory = false
 
     private let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -336,6 +337,20 @@ struct ContentView: View {
 
     // MARK: - History
 
+    /// Records from the most recent 7 days (today included).
+    private var recentHistory: [WeightRecord] {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        guard let cutoff = calendar.date(byAdding: .day, value: -6, to: startOfToday) else {
+            return bluetooth.history
+        }
+        return bluetooth.history.filter { $0.date >= cutoff }
+    }
+
+    private var visibleHistory: [WeightRecord] {
+        showingAllHistory ? bluetooth.history : recentHistory
+    }
+
     private var historyCard: some View {
         glassCard {
             VStack(alignment: .leading, spacing: 10) {
@@ -345,8 +360,12 @@ struct ContentView: View {
                     Text("还没有记录")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                } else if visibleHistory.isEmpty {
+                    Text("最近 7 天没有记录")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
-                ForEach(bluetooth.history) { record in
+                ForEach(visibleHistory) { record in
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 8) {
@@ -367,9 +386,26 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    if record.id != bluetooth.history.last?.id {
+                    if record.id != visibleHistory.last?.id {
                         Divider()
                     }
+                }
+                if bluetooth.history.count > recentHistory.count {
+                    Button {
+                        withAnimation {
+                            showingAllHistory.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text(showingAllHistory
+                                 ? "收起，只看最近 7 天"
+                                 : "查看更早记录 · 还有 \(bluetooth.history.count - recentHistory.count) 条")
+                            Spacer()
+                            Image(systemName: showingAllHistory ? "chevron.up" : "chevron.down")
+                        }
+                        .font(.subheadline)
+                    }
+                    .padding(.top, 2)
                 }
             }
         }
